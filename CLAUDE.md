@@ -9,7 +9,7 @@ Update it at the end of every phase before running `/compact`.
 
 **Text To MIDI** by **1032 Studios** — a Windows VST3 MIDI-generator plugin that converts written text into deterministic MIDI melodies. Linguistic structure (word length, syllables, punctuation, repetition) drives musical parameters (rhythm, pitch, velocity, phrase shape) — not trivial ASCII-to-note mappings. Built with CMake, JUCE, and Pamplejuce.
 
-**Phase 1 (MVP) is complete and building.**
+**Phase 1 (MVP) is complete. Phase 2 (Musical Coherence) is complete.**
 
 ---
 
@@ -57,14 +57,16 @@ Update it at the end of every phase before running `/compact`.
 source/
   core/              — JUCE-free static library (TextToMIDICore) — fully testable
     MusicTypes.h       — shared structs: WordToken, MusicNote (no JUCE includes)
+    ScaleLibrary.h     — preset scale definitions + kNoteNames array
     Tokenizer.h/.cpp   — text → std::vector<WordToken>
-    RhythmEngine.h/.cpp — tokens → beat positions + durations
-    PitchEngine.h/.cpp  — tokens → MIDI pitches (scale-degree mapping, contour)
+    RhythmEngine.h/.cpp — tokens → beat positions + durations + staccato flag
+    PhraseEngine.h/.cpp — tokens → phrase arc values (sentence build/peak/resolve)
+    PitchEngine.h/.cpp  — tokens + arcs → MIDI pitches (variable scale, contour)
     DynamicsEngine.h/.cpp — tokens → velocity values
     TextPipeline.h/.cpp — orchestrates all engines → std::vector<MusicNote>
   plugin/            — JUCE-dependent code
     PluginProcessor.h/.cpp — AudioProcessor, regenerate(), exportToMidiFile(), processBlock
-    PluginEditor.h/.cpp    — TextEditor + Generate + Preview buttons + MidiDragZone
+    PluginEditor.h/.cpp    — TextEditor + Generate + Preview + scale selector + tempo controls
     NotePreviewWindow.h/.cpp — floating popup table: word / pitch / beat / dur / vel / flags
 ```
 
@@ -79,8 +81,9 @@ User input (text string)
     ↓  PluginProcessor::regenerate()
     ↓  TextPipeline::process()
     ├─ Tokenizer       → std::vector<WordToken>
+    ├─ PhraseEngine    → std::vector<float> phraseArcs  (per-token arc -1…+1)
     ├─ RhythmEngine    → beat positions + durations
-    ├─ PitchEngine     → MIDI pitches (scale-degree, contour, motif cache)
+    ├─ PitchEngine     → MIDI pitches (variable scale, contour, phrase arc, motif cache)
     └─ DynamicsEngine  → velocities
     ↓  std::vector<MusicNote>  (intermediate — no JUCE types)
     ↓  PluginProcessor::buildEvents()
@@ -113,14 +116,14 @@ struct MusicNote {
 
 ---
 
-## Engine Behaviours (Phase 1)
+## Engine Behaviours (Phase 1 + 2)
 
 ### Tokenizer
 - Splits on whitespace, strips leading/trailing non-alphanumeric
 - Detects trailing punctuation (`,` `.` `!` `?` `;` `:`)
 - Estimates syllables: count vowel groups, −1 for silent trailing `e`
 - Tracks repeated words (case-insensitive set)
-- Assigns sentence index (resets after `.` `!` `?`)
+- Assigns sentence index (resets after `.` `!` `?`), positionInSentence, sentenceLength
 
 ### RhythmEngine (word length → beat duration)
 | Word length | Duration |
@@ -131,14 +134,23 @@ struct MusicNote {
 | 7–8 | 2.0 (half) |
 | 9+ | 3.0 (dotted half) |
 
-Rests after punctuation: `,`→0.25, `.`→1.0, `?`→0.5, `!`→0.0, `;`→0.5, `:`→0.25
+Rests after punctuation: `,`→0.25, `.`→1.0, `?`→0.5, `!`→0.0, `;`→0.5, `:`→0.25  
+Comma also shortens note duration by ×0.75
+
+### PhraseEngine (Phase 2)
+- Computes arc per token in range [−1.0, +1.0] from sentence position
+- Arc shape: piecewise linear — rises 0→1 from position 0→60%, resolves 1→−0.5 from 60→100%
+- Single-word sentences return 0.0 (neutral)
 
 ### PitchEngine
-- Scale: C major `[0,2,4,5,7,9,11]`, root = C4 (MIDI 60)
-- Scale degree: `std::hash<std::string>{} % 7` on lowercase word
-- Contour correction: nudge pitch toward previous register if leap > 5 semitones
-- Range clamp: MIDI 48–72 (C3–C5)
-- Repeated words: return same pitch as first occurrence (motif seed)
+- Config: `rootMidi` (60–71 = C4–B4), `scaleIntervals` (vector<int> relative to root), `rangeLow/High`
+- Scale degree: `std::hash<std::string>{}(word) % scaleIntervals.size()`
+- `scaleDegreeToMidi`: `rootMidi + scaleIntervals[step] + octaveOffset * 12`
+- Contour correction: nudge toward previous pitch register if leap > 5 semitones
+- **Phrase arc (Phase 2):** arc > 0.7 → nudge +12 (upper register); arc < −0.3 → nudge −12 (lower register)
+- **Question rise (Phase 2):** last word of question sentence gets +3 semitones (rising inflection)
+- Repeated words: return cached pitch (motif seed)
+- Range clamped to [rangeLow, rangeHigh]
 
 ### DynamicsEngine (velocity)
 - Base: 72
@@ -148,24 +160,39 @@ Rests after punctuation: `,`→0.25, `.`→1.0, `?`→0.5, `!`→0.0, `;`→0.5,
 - Sentence-final (`.` after): −10
 - Clamped to 20–120
 
-### PluginProcessor (MIDI output)
-- **Plugin type:** VSTi / Instrument (`IS_SYNTH TRUE`) — stereo audio output (silent), appears on instrument tracks
-- Audio output bus: stereo, always silent (`buffer.clear()` in processBlock)
-- Incoming MIDI is discarded in processBlock (`midiMessages.clear()`)
-- Thread safety: `juce::SpinLock` guards `m_events` vector
-  - Message thread (Generate): `ScopedLockType` — blocks briefly
-  - Audio thread (processBlock): `ScopedTryLockType` — non-blocking skip
-- Transport: uses modern JUCE API `getPlayHead()->getPosition()` (not deprecated `getCurrentPosition`)
-- All-notes-off sent on transport stop or playhead jump backward
-- State persistence: saves/restores current text via `getStateInformation` / `setStateInformation`
-- `exportToMidiFile(file)` — writes standard .mid at 120 BPM, 480 TPQN; called from drag zone
-- `getDebugInfo()` — returns `std::vector<NoteDebugInfo>` (token+note pairs) for the preview window
+### PluginProcessor
+- **Plugin type:** VSTi / Instrument (`IS_SYNTH TRUE`) — stereo audio output (silent), instrument tracks
+- `m_pitchConfig` (PitchEngine::Config) — message thread only; set via `setPitchConfig()`
+- `m_followDawTempo` (atomic<bool>, default true) — follow DAW BPM or use manual
+- `m_manualBpm` (atomic<float>, default 120.0) — manual BPM when not following DAW
+- Thread safety: `mutable juce::SpinLock` on `m_events`
+- Staccato: `,` `;` `!` → note shortened to 50% in `buildEvents()`
+- State persistence: XML via `copyXmlToBinary` / `getXmlFromBinary`
+  - Fields: `text`, `followDaw`, `bpm`, `rootMidi`, `scale` (comma-separated intervals)
+  - Legacy fallback: reads old plain-string state format
+- `exportToMidiFile()`: uses manualBpm when in manual mode, 120 BPM when following DAW (DAW overrides on import)
 
-### PluginEditor layout (520 × 300 px default)
-- Text editor (main area)
-- Bottom row: `[Generate 110px]` `[Preview 70px]` `[Drag to DAW 110px]` `[status label]`
-- **Drag to DAW zone:** drag to Reaper/Ableton timeline → writes temp `.mid` → host receives file drop
-- **Preview button:** opens `NotePreviewWindow` floating popup; auto-refreshes on Generate
+### PluginEditor layout (520 × 420 px default, resizable)
+- **Text editor** (fills remaining space)
+- **Scale row:** Root ComboBox (C–B) | Scale Type ComboBox (8 presets + Custom) | Edit toggle button
+- **Scale editor row** (hidden by default, shown when Edit is toggled): 12 chromatic note buttons
+  - Root note: blue highlight; active notes: green; inactive: dark grey
+  - Toggle a note on/off; minimum 2 notes enforced; root cannot be removed
+  - Switching preset overwrites toggles; manually editing toggles sets scale to "Custom"
+- **Tempo row:** Follow DAW toggle | BPM label | BPM slider (40–240, disabled when Follow DAW is on)
+- **Bottom row:** `[Generate 110px]` `[Preview 70px]` `[Drag to DAW 110px]` `[status label]`
+
+### Scale presets (ScaleLibrary.h)
+| Name | Intervals |
+|---|---|
+| Major | 0,2,4,5,7,9,11 |
+| Natural Minor | 0,2,3,5,7,8,10 |
+| Dorian | 0,2,3,5,7,9,10 |
+| Mixolydian | 0,2,4,5,7,9,10 |
+| Pentatonic Maj | 0,2,4,7,9 |
+| Pentatonic Min | 0,3,5,7,10 |
+| Whole Tone | 0,2,4,6,8,10 |
+| Chromatic | 0–11 |
 
 ### NotePreviewWindow
 - Floating `juce::DocumentWindow`, resizable, stays open until closed
@@ -180,9 +207,9 @@ Rests after punctuation: `,`→0.25, `.`→1.0, `?`→0.5, `!`→0.0, `;`→0.5,
 | Phase | Description | Status |
 |---|---|---|
 | 1 | Tokenizer → RhythmEngine → PitchEngine → DynamicsEngine → MIDI output, Generate button | ✅ Done |
-| 2 | PhraseEngine, scale selector UI, tempo parameter, articulation, octave range | 🔜 Next |
+| 2 | PhraseEngine, scale selector UI, tempo parameter (follow DAW / manual), articulation, custom scale editor | ✅ Done |
 | 3 | Hash-based MotifRegistry, CMU dictionary integration, debug log output | ⬜ Planned |
-| 4 | StyleEngine (Cinematic/Ambient/EDM/Jazz), MIDI drag-and-drop, presets | ⬜ Planned |
+| 4 | StyleEngine (Cinematic/Ambient/EDM/Jazz), presets save/load | ⬜ Planned |
 
 ---
 
@@ -209,6 +236,12 @@ bool isPlaying = pos->getIsPlaying();
 
 ### 4. `juce::AudioProcessor::playHead` member name conflict
 Don't name local variables `playHead` in `processBlock` — shadows the JUCE base class member. Use `head` instead.
+
+### 5. Drag-to-DAW file caching
+Always use a unique temp filename (e.g. timestamp-based) for MIDI drag exports. DAWs cache file contents by path — reusing the same filename silently delivers stale MIDI.
+
+### 6. `mutable` on SpinLock
+`exportToMidiFile` is `const` but takes a SpinLock. Declare `m_eventsLock` as `mutable juce::SpinLock` to allow locking in const methods.
 
 ---
 
