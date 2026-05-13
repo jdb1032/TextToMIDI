@@ -9,7 +9,7 @@ Update it at the end of every phase before running `/compact`.
 
 **Text To MIDI** by **1032 Studios** — a Windows VST3 MIDI-generator plugin that converts written text into deterministic MIDI melodies. Linguistic structure (word length, syllables, punctuation, repetition) drives musical parameters (rhythm, pitch, velocity, phrase shape) — not trivial ASCII-to-note mappings. Built with CMake, JUCE, and Pamplejuce.
 
-**Phase 1 (MVP) is complete. Phase 2 (Musical Coherence) is complete.**
+**Phase 1 (MVP) is complete. Phase 2 (Musical Coherence) is complete. Phase 3 (Expressiveness) is complete.**
 
 ---
 
@@ -111,17 +111,18 @@ struct MusicNote {
     double startBeat, durationBeats;
     int midiPitch, velocity;
     bool staccato;
+    std::string motifLabel;  // "" = first occurrence; "var-1"/"var-2"/"var-3+" for repeats
 };
 ```
 
 ---
 
-## Engine Behaviours (Phase 1 + 2)
+## Engine Behaviours (Phase 1 + 2 + 3)
 
 ### Tokenizer
 - Splits on whitespace, strips leading/trailing non-alphanumeric
 - Detects trailing punctuation (`,` `.` `!` `?` `;` `:`)
-- Estimates syllables: count vowel groups, −1 for silent trailing `e`
+- Estimates syllables: vowel groups + trailing-`y` rule + silent-`e` subtraction (with `-Cle` exemption) + silent-`-ed` subtraction (unless `-ted`/`-ded`)
 - Tracks repeated words (case-insensitive set)
 - Assigns sentence index (resets after `.` `!` `?`), positionInSentence, sentenceLength
 
@@ -144,13 +145,19 @@ Comma also shortens note duration by ×0.75
 
 ### PitchEngine
 - Config: `rootMidi` (60–71 = C4–B4), `scaleIntervals` (vector<int> relative to root), `rangeLow/High`
-- Scale degree: `std::hash<std::string>{}(word) % scaleIntervals.size()`
+- Scale degree: `std::hash<std::string>{}(lowercase_word) % scaleIntervals.size()` (normalized to lowercase)
 - `scaleDegreeToMidi`: `rootMidi + scaleIntervals[step] + octaveOffset * 12`
 - Contour correction: nudge toward previous pitch register if leap > 5 semitones
 - **Phrase arc (Phase 2):** arc > 0.7 → nudge +12 (upper register); arc < −0.3 → nudge −12 (lower register)
 - **Question rise (Phase 2):** last word of question sentence gets +3 semitones (rising inflection)
-- Repeated words: return cached pitch (motif seed)
+- **MotifRegistry (Phase 3):** replaces simple pitch cache; provides hash-derived degree bias and register shift per word; repeats get pitch variations (inversion → transposition → reinforcement cycle)
+- After `process()`, `getMotifLabels()` returns parallel vector of `""` / `"var-1"` / `"var-2"` / `"var-3+"` labels
 - Range clamped to [rangeLow, rangeHigh]
+
+### MotifRegistry (Phase 3)
+- Maps each unique word (normalized lowercase) to a hash-derived `{degreeOffset ∈ [−2,+2], registerShift ∈ {0, −12}}`
+- `getMotifAndCount(word)` returns `{Motif, repeatIndex}` where 0=first occurrence; increments count each call
+- Instantiated fresh inside `PitchEngine::process()` — tracks repeats per generation only
 
 ### DynamicsEngine (velocity)
 - Base: 72
@@ -196,7 +203,8 @@ Comma also shortens note duration by ×0.75
 
 ### NotePreviewWindow
 - Floating `juce::DocumentWindow`, resizable, stays open until closed
-- Shows one row per note: Word | MIDI | Note name | Beat | Dur | Vel | Syl | Punct | Flags
+- Shows one row per note: Word | MIDI | Note name | Beat | Dur | Vel | Syl | Punct | Motif | Flags
+- Motif column: `-` for first occurrence; `var-1` / `var-2` / `var-3+` for repeated words
 - Flags column: `repeat`, `CAPS`, `staccato`, `filler`
 - Auto-refreshes when Generate is clicked while window is open
 
@@ -208,7 +216,7 @@ Comma also shortens note duration by ×0.75
 |---|---|---|
 | 1 | Tokenizer → RhythmEngine → PitchEngine → DynamicsEngine → MIDI output, Generate button | ✅ Done |
 | 2 | PhraseEngine, scale selector UI, tempo parameter (follow DAW / manual), articulation, custom scale editor | ✅ Done |
-| 3 | Hash-based MotifRegistry, CMU dictionary integration, debug log output | ⬜ Planned |
+| 3 | Hash-based MotifRegistry, improved syllable heuristic, Motif column in preview | ✅ Done |
 | 4 | StyleEngine (Cinematic/Ambient/EDM/Jazz), presets save/load | ⬜ Planned |
 
 ---

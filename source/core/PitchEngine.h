@@ -1,5 +1,6 @@
 #pragma once
 #include "MusicTypes.h"
+#include <string>
 #include <vector>
 
 class PitchEngine
@@ -19,8 +20,13 @@ public:
     std::vector<int> process(const std::vector<WordToken>& tokens,
                              const std::vector<float>&    phraseArcs = {});
 
+    // Valid after process() — parallel to the returned pitch vector
+    const std::vector<std::string>& getMotifLabels() const { return m_motifLabels; }
+
 private:
     Config m_config;
+
+    std::vector<std::string> m_motifLabels;
 
     int scaleDegreeToMidi(int degree) const;
     int wordToScaleDegree(const WordToken& token) const;

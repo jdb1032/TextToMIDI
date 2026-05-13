@@ -77,8 +77,9 @@ juce::String NotePreviewWindow::buildTableText(
         << std::setw(6)  << "Vel"
         << std::setw(5)  << "Syl"
         << std::setw(7)  << "Punct"
+        << std::setw(8)  << "Motif"
         << "Flags\n";
-    out << std::string(66, '-') << "\n";
+    out << std::string(74, '-') << "\n";
 
     // ── Rows ──────────────────────────────────────────────────────────────────
     for (const auto& d : info)
@@ -103,6 +104,9 @@ juce::String NotePreviewWindow::buildTableText(
                             ? std::string(1, tok.punctuationAfter)
                             : "-";
 
+        // Motif column: blank for first occurrence, "var-N" for repeats
+        std::string motif = note.motifLabel.empty() ? "-" : note.motifLabel;
+
         out << std::left
             << std::setw(14) << word
             << std::setw(6)  << note.midiPitch
@@ -112,6 +116,7 @@ juce::String NotePreviewWindow::buildTableText(
             << std::setw(6)  << note.velocity
             << std::setw(5)  << tok.syllables
             << std::setw(7)  << punct
+            << std::setw(8)  << motif
             << flags
             << "\n";
     }

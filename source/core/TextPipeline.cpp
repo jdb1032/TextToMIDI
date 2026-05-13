@@ -20,10 +20,11 @@ std::vector<MusicNote> TextPipeline::process(const std::string& text)
     PitchEngine    pitchEngine(m_pitchConfig);
     DynamicsEngine dynamicsEngine;
 
-    auto arcs       = phraseEngine.process(tokens);
-    auto rhythmData = rhythmEngine.process(tokens);
-    auto pitches    = pitchEngine.process(tokens, arcs);
-    auto velocities = dynamicsEngine.process(tokens);
+    auto arcs        = phraseEngine.process(tokens);
+    auto rhythmData  = rhythmEngine.process(tokens);
+    auto pitches     = pitchEngine.process(tokens, arcs);
+    auto velocities  = dynamicsEngine.process(tokens);
+    const auto& motifLabels = pitchEngine.getMotifLabels();
 
     std::vector<MusicNote> notes;
     notes.reserve(tokens.size());
@@ -40,6 +41,7 @@ std::vector<MusicNote> TextPipeline::process(const std::string& text)
         note.staccato      = (tok.punctuationAfter == ','
                            || tok.punctuationAfter == ';'
                            || tok.punctuationAfter == '!');
+        note.motifLabel    = (i < motifLabels.size()) ? motifLabels[i] : "";
         notes.push_back(note);
     }
 

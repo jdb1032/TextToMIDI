@@ -65,21 +65,32 @@ void PluginProcessor::buildEvents(const std::vector<MusicNote>& notes)
 
 void PluginProcessor::exportToMidiFile(const juce::File& file) const
 {
-    // Use manual BPM for export; when following DAW the DAW overrides tempo anyway
-    float bpm = m_followDawTempo.load() ? 120.0f : m_manualBpm.load();
-    int microsecsPerBeat = static_cast<int>(60'000'000.0f / bpm);
+    // Determine effective BPM for export
+    float effectiveBpm = m_followDawTempo.load()
+                       ? m_lastDawBpm.load()
+                       : m_manualBpm.load();
+    if (effectiveBpm < 1.0f) effectiveBpm = 120.0f; // guard against zero
+
+    // Scale tick positions so the clip occupies the correct number of beats in the DAW
+    // timeline. 120 BPM is our reference: at 75 BPM notes spread 1.6× further apart,
+    // at 170 BPM they compress. DAWs ignore the tempo meta-event when importing clips,
+    // so baking the speed into tick positions is the only reliable approach.
+    static constexpr float kReferenceBpm = 120.0f;
+    float tickScale = kReferenceBpm / effectiveBpm;
 
     juce::MidiFile midiFile;
     midiFile.setTicksPerQuarterNote(kTicksPerBeat);
 
     juce::MidiMessageSequence track;
-    track.addEvent(juce::MidiMessage::tempoMetaEvent(microsecsPerBeat), 0);
+    // Tempo meta at the reference BPM (tick positions already encode the speed)
+    track.addEvent(juce::MidiMessage::tempoMetaEvent(
+        static_cast<int>(60'000'000.0f / kReferenceBpm)), 0);
 
     {
         juce::SpinLock::ScopedLockType lock(m_eventsLock);
         for (const auto& ev : m_events)
         {
-            auto tickTime = static_cast<int>(ev.beatTime * kTicksPerBeat);
+            auto tickTime = static_cast<int>(ev.beatTime * kTicksPerBeat * tickScale);
             track.addEvent(ev.message, tickTime);
         }
     }
@@ -122,6 +133,9 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     bool   isPlaying = pos->getIsPlaying();
     double ppq       = pos->getPpqPosition().orFallback(0.0);
     double dawBpm    = pos->getBpm().orFallback(120.0);
+
+    // Keep last known DAW BPM available for exportToMidiFile (message thread reads it)
+    m_lastDawBpm.store(static_cast<float>(dawBpm));
 
     // Choose effective BPM: DAW or manual
     double bpm = m_followDawTempo.load()

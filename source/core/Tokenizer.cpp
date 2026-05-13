@@ -104,10 +104,29 @@ int Tokenizer::estimateSyllables(const std::string& word)
         prevWasVowel = v;
     }
 
-    // Subtract for silent 'e' at end of multi-character words
+    // Trailing 'y' after a consonant is syllabic ("quickly", "very", "sky")
+    if (lower.size() >= 2 && lower.back() == 'y'
+            && !isVowel(lower[lower.size() - 2]))
+        ++count;
+
+    // Silent trailing 'e' ("take", "smoke") — but NOT "-Cle" endings ("table", "little")
+    // where the 'e' is part of a syllabic consonant cluster.
+    bool isCleEnding = (lower.size() >= 3
+                        && lower.back() == 'e'
+                        && lower[lower.size() - 2] == 'l'
+                        && !isVowel(lower[lower.size() - 3]));
     if (lower.size() > 2 && lower.back() == 'e'
-        && !isVowel(lower[lower.size() - 2]))
+            && !isVowel(lower[lower.size() - 2]) && !isCleEnding)
         --count;
+
+    // Silent '-ed' suffix ("walked"=1, "talked"=1) unless '-ted'/'-ded' ("wanted"=2)
+    if (lower.size() >= 3 && lower.back() == 'd'
+            && lower[lower.size() - 2] == 'e')
+    {
+        char beforeE = lower[lower.size() - 3];
+        if (beforeE != 't' && beforeE != 'd')
+            --count;
+    }
 
     return std::max(1, count);
 }

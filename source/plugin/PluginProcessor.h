@@ -80,6 +80,8 @@ private:
     // Tempo — written from message thread, read from audio thread
     std::atomic<bool>        m_followDawTempo { true };
     std::atomic<float>       m_manualBpm      { 120.0f };
+    // Last DAW BPM seen in processBlock — read by exportToMidiFile on message thread
+    mutable std::atomic<float> m_lastDawBpm   { 120.0f };
 
     juce::String             m_currentText;
     std::atomic<int>         m_noteCount { 0 };

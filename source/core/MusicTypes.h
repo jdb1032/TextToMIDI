@@ -18,9 +18,10 @@ struct WordToken
 
 struct MusicNote
 {
-    double startBeat;      // position in beats from the start of the sequence
-    double durationBeats;  // note-on duration in beats (before any staccato shortening)
-    int    midiPitch;      // 0–127
-    int    velocity;       // 0–127
-    bool   staccato;       // if true, actual sounding duration is shortened at render time
+    double      startBeat;      // position in beats from the start of the sequence
+    double      durationBeats;  // note-on duration in beats (before any staccato shortening)
+    int         midiPitch;      // 0–127
+    int         velocity;       // 0–127
+    bool        staccato;       // if true, actual sounding duration is shortened at render time
+    std::string motifLabel;     // "" = first occurrence; "var-1"/"var-2"/"var-3+" for repeats
 };
