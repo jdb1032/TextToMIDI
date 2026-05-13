@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(Get-ChildItem -Path \"d:\\\\Program Files\\\\Plugin Dev\\\\\" -Directory | Select-Object Name)",
+      "Read(//d/Program Files/Plugin Dev/**)",
+      "PowerShell(Get-ChildItem -Path \"d:\\\\Program Files\\\\Plugin Dev\\\\\" | Where-Object { $_.PSIsContainer })",
+      "PowerShell(Get-ChildItem -Path \"d:\\\\Program Files\\\\Plugin Dev\\\\AudioStream\" -Depth 1 | Where-Object { $_.Name -notmatch '^\\\\.vs$|^build$|^out$' } | Select-Object Mode, Name)",
+      "Bash(cmake --build \"d:/Program Files/Plugin Dev/TextToMIDI/build\" --config Debug)"
+    ],
+    "additionalDirectories": [
+      "d:\\Program Files\\Plugin Dev\\StudioTimer\\cmake"
+    ]
+  }
+}

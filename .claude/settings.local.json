@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(Get-ChildItem -Path \"d:\\\\Program Files\\\\Plugin Dev\\\\TextToMIDI\" -Recurse -Force)",
+      "Bash(Select-Object FullName, PSIsContainer)",
+      "Bash(Format-Table -AutoSize)",
+      "PowerShell(Get-ChildItem -Path \"d:\\\\Program Files\\\\Plugin Dev\\\\TextToMIDI\" -Force -Recurse | Sort-Object FullName | ForEach-Object { if \\($_.PSIsContainer\\) { Write-Output \"$\\($_.FullName\\)\\\\\" } else { Write-Output $_.FullName } })"
+    ]
+  }
+}
