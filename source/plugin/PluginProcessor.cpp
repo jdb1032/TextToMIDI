@@ -2,10 +2,8 @@
 #include "PluginEditor.h"
 #include <algorithm>
 
-static constexpr int kMidiChannel    = 1;
-static constexpr int kTicksPerBeat   = 480;
-static constexpr int kDefaultBpm     = 120;
-static constexpr int kMicrosecsPerBeat = 60'000'000 / kDefaultBpm; // 500 000 μs at 120 BPM
+static constexpr int kMidiChannel  = 1;
+static constexpr int kTicksPerBeat = 480;
 
 PluginProcessor::PluginProcessor()
     : AudioProcessor(BusesProperties()
@@ -17,11 +15,11 @@ PluginProcessor::~PluginProcessor() = default;
 
 void PluginProcessor::regenerate(const std::string& text)
 {
-    // Run the full pipeline on the message thread
+    // Run the full pipeline on the message thread using current pitch config
     Tokenizer tokenizer;
     auto tokens = tokenizer.tokenize(text);
 
-    TextPipeline pipeline;
+    TextPipeline pipeline(m_pitchConfig);
     auto notes = pipeline.process(text);
 
     m_currentText = juce::String(text);
@@ -67,12 +65,15 @@ void PluginProcessor::buildEvents(const std::vector<MusicNote>& notes)
 
 void PluginProcessor::exportToMidiFile(const juce::File& file) const
 {
+    // Use manual BPM for export; when following DAW the DAW overrides tempo anyway
+    float bpm = m_followDawTempo.load() ? 120.0f : m_manualBpm.load();
+    int microsecsPerBeat = static_cast<int>(60'000'000.0f / bpm);
+
     juce::MidiFile midiFile;
     midiFile.setTicksPerQuarterNote(kTicksPerBeat);
 
     juce::MidiMessageSequence track;
-    // Tempo event at tick 0
-    track.addEvent(juce::MidiMessage::tempoMetaEvent(kMicrosecsPerBeat), 0);
+    track.addEvent(juce::MidiMessage::tempoMetaEvent(microsecsPerBeat), 0);
 
     {
         juce::SpinLock::ScopedLockType lock(m_eventsLock);
@@ -110,7 +111,7 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer,
                                    juce::MidiBuffer&         midiMessages)
 {
     buffer.clear();
-    midiMessages.clear(); // discard any incoming MIDI — we generate our own
+    midiMessages.clear();
 
     auto* head = getPlayHead();
     if (head == nullptr) return;
@@ -120,7 +121,12 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 
     bool   isPlaying = pos->getIsPlaying();
     double ppq       = pos->getPpqPosition().orFallback(0.0);
-    double bpm       = pos->getBpm().orFallback(120.0);
+    double dawBpm    = pos->getBpm().orFallback(120.0);
+
+    // Choose effective BPM: DAW or manual
+    double bpm = m_followDawTempo.load()
+               ? dawBpm
+               : static_cast<double>(m_manualBpm.load());
 
     // Send all-notes-off when transport stops
     if (m_wasPlaying && !isPlaying)
@@ -132,7 +138,7 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 
     if (!isPlaying) return;
 
-    // Detect transport jump / loop-back — send all-notes-off to avoid hanging notes
+    // Detect playhead jump / loop-back
     if (m_wasPlaying && ppq < m_lastPpqPosition - 0.1)
         midiMessages.addEvent(juce::MidiMessage::allNotesOff(kMidiChannel), 0);
 
@@ -168,16 +174,66 @@ juce::AudioProcessorEditor* PluginProcessor::createEditor()
 
 void PluginProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
-    juce::MemoryOutputStream stream(destData, false);
-    stream.writeString(m_currentText);
+    juce::XmlElement root("TextToMIDIState");
+    root.setAttribute("text",      m_currentText);
+    root.setAttribute("followDaw", m_followDawTempo.load() ? 1 : 0);
+    root.setAttribute("bpm",       static_cast<double>(m_manualBpm.load()));
+    root.setAttribute("rootMidi",  m_pitchConfig.rootMidi);
+
+    // Scale intervals as comma-separated string
+    juce::String intervals;
+    for (int i = 0; i < static_cast<int>(m_pitchConfig.scaleIntervals.size()); ++i)
+    {
+        if (i > 0) intervals += ",";
+        intervals += juce::String(m_pitchConfig.scaleIntervals[i]);
+    }
+    root.setAttribute("scale", intervals);
+
+    copyXmlToBinary(root, destData);
 }
 
 void PluginProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
-    juce::MemoryInputStream stream(data, static_cast<std::size_t>(sizeInBytes), false);
-    auto text = stream.readString();
-    if (text.isNotEmpty())
-        regenerate(text.toStdString());
+    auto xml = getXmlFromBinary(data, sizeInBytes);
+
+    if (xml != nullptr && xml->hasTagName("TextToMIDIState"))
+    {
+        // Restore tempo
+        m_followDawTempo.store(xml->getIntAttribute("followDaw", 1) != 0);
+        m_manualBpm.store(static_cast<float>(xml->getDoubleAttribute("bpm", 120.0)));
+
+        // Restore scale config
+        m_pitchConfig.rootMidi = xml->getIntAttribute("rootMidi", 60);
+
+        juce::String scaleStr = xml->getStringAttribute("scale", "0,2,4,5,7,9,11");
+        m_pitchConfig.scaleIntervals.clear();
+        juce::StringArray tokens;
+        tokens.addTokens(scaleStr, ",", "");
+        for (auto& t : tokens)
+        {
+            int v = t.trim().getIntValue();
+            m_pitchConfig.scaleIntervals.push_back(v);
+        }
+        if (m_pitchConfig.scaleIntervals.empty())
+            m_pitchConfig.scaleIntervals = { 0, 2, 4, 5, 7, 9, 11 };
+
+        // Update range to be centred on root
+        m_pitchConfig.rangeLow  = m_pitchConfig.rootMidi - 12;
+        m_pitchConfig.rangeHigh = m_pitchConfig.rootMidi + 12;
+
+        // Regenerate if text exists
+        auto text = xml->getStringAttribute("text", "");
+        if (text.isNotEmpty())
+            regenerate(text.toStdString());
+    }
+    else
+    {
+        // Legacy fallback: old state was a plain string
+        juce::MemoryInputStream stream(data, static_cast<std::size_t>(sizeInBytes), false);
+        auto text = stream.readString();
+        if (text.isNotEmpty())
+            regenerate(text.toStdString());
+    }
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

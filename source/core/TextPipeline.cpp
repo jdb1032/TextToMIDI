@@ -1,5 +1,6 @@
 #include "TextPipeline.h"
 #include "DynamicsEngine.h"
+#include "PhraseEngine.h"
 #include "RhythmEngine.h"
 #include "Tokenizer.h"
 
@@ -14,26 +15,31 @@ std::vector<MusicNote> TextPipeline::process(const std::string& text)
     auto tokens = tokenizer.tokenize(text);
     if (tokens.empty()) return {};
 
-    RhythmEngine  rhythmEngine;
-    PitchEngine   pitchEngine(m_pitchConfig);
+    PhraseEngine   phraseEngine;
+    RhythmEngine   rhythmEngine;
+    PitchEngine    pitchEngine(m_pitchConfig);
     DynamicsEngine dynamicsEngine;
 
-    auto rhythmData  = rhythmEngine.process(tokens);
-    auto pitches     = pitchEngine.process(tokens);
-    auto velocities  = dynamicsEngine.process(tokens);
+    auto arcs       = phraseEngine.process(tokens);
+    auto rhythmData = rhythmEngine.process(tokens);
+    auto pitches    = pitchEngine.process(tokens, arcs);
+    auto velocities = dynamicsEngine.process(tokens);
 
     std::vector<MusicNote> notes;
     notes.reserve(tokens.size());
 
     for (std::size_t i = 0; i < tokens.size(); ++i)
     {
+        const auto& tok = tokens[i];
         MusicNote note{};
-        note.startBeat    = rhythmData[i].startBeat;
+        note.startBeat     = rhythmData[i].startBeat;
         note.durationBeats = rhythmData[i].noteDuration;
-        note.midiPitch    = pitches[i];
-        note.velocity     = velocities[i];
-        note.staccato     = (tokens[i].punctuationAfter == ','
-                          || tokens[i].punctuationAfter == ';');
+        note.midiPitch     = pitches[i];
+        note.velocity      = velocities[i];
+        // Staccato: comma, semicolon = short gap; exclamation = punchy accent
+        note.staccato      = (tok.punctuationAfter == ','
+                           || tok.punctuationAfter == ';'
+                           || tok.punctuationAfter == '!');
         notes.push_back(note);
     }
 

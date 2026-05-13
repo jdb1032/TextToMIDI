@@ -25,9 +25,19 @@ public:
     // Exports the current sequence to a standard MIDI file (message thread)
     void exportToMidiFile(const juce::File& file) const;
 
+    // ── Getters ──────────────────────────────────────────────────────────────
     juce::String                       getCurrentText()    const { return m_currentText; }
     int                                getNoteCount()      const { return m_noteCount.load(); }
     const std::vector<NoteDebugInfo>&  getDebugInfo()      const { return m_debugInfo; }
+
+    const PitchEngine::Config& getPitchConfig()    const { return m_pitchConfig; }
+    bool                       getFollowDawTempo() const { return m_followDawTempo.load(); }
+    float                      getManualBpm()      const { return m_manualBpm.load(); }
+
+    // ── Setters (message thread only) ────────────────────────────────────────
+    void setPitchConfig(const PitchEngine::Config& cfg) { m_pitchConfig = cfg; }
+    void setFollowDawTempo(bool follow)  { m_followDawTempo.store(follow); }
+    void setManualBpm(float bpm)         { m_manualBpm.store(bpm); }
 
     // ── AudioProcessor interface ──────────────────────────────────────────────
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
@@ -64,14 +74,20 @@ private:
 
     void buildEvents(const std::vector<MusicNote>& notes);
 
-    TextPipeline             m_pipeline;
+    // Pipeline config — message thread only, read by regenerate()
+    PitchEngine::Config      m_pitchConfig;
+
+    // Tempo — written from message thread, read from audio thread
+    std::atomic<bool>        m_followDawTempo { true };
+    std::atomic<float>       m_manualBpm      { 120.0f };
+
     juce::String             m_currentText;
     std::atomic<int>         m_noteCount { 0 };
 
     // Debug info — written and read on message thread only, no locking needed
     std::vector<NoteDebugInfo> m_debugInfo;
 
-    juce::SpinLock           m_eventsLock;
+    mutable juce::SpinLock   m_eventsLock;
     std::vector<TimedEvent>  m_events;  // sorted by beatTime; protected by m_eventsLock
 
     // Transport tracking (audio thread only — no locking needed)
