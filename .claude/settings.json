@@ -6,7 +6,9 @@
       "PowerShell(Get-ChildItem -Path \"d:\\\\Program Files\\\\Plugin Dev\\\\\" | Where-Object { $_.PSIsContainer })",
       "PowerShell(Get-ChildItem -Path \"d:\\\\Program Files\\\\Plugin Dev\\\\AudioStream\" -Depth 1 | Where-Object { $_.Name -notmatch '^\\\\.vs$|^build$|^out$' } | Select-Object Mode, Name)",
       "Bash(cmake --build \"d:/Program Files/Plugin Dev/TextToMIDI/build\" --config Debug)",
-      "Bash(cmake --build build --config Debug)"
+      "Bash(cmake --build build --config Debug)",
+      "Bash(ls \"d:\\\\Program Files\\\\Plugin Dev\\\\TextToMIDI\\\\build\\\\TextToMIDI_artefacts\\\\Debug\\\\Standalone\\\\cmudict.dict\" && ls \"d:\\\\Program Files\\\\Plugin Dev\\\\TextToMIDI\\\\build\\\\TextToMIDI_artefacts\\\\Debug\\\\VST3\\\\Text To MIDI.vst3\\\\Contents\\\\Resources\\\\cmudict.dict\" && ls \"C:\\\\Program Files\\\\Common Files\\\\VST3\\\\Text To MIDI.vst3\\\\Contents\\\\Resources\\\\cmudict.dict\")",
+      "Read(//c/Program Files/Common Files/VST3/Text To MIDI.vst3/Contents/Resources/**)"
     ],
     "additionalDirectories": [
       "d:\\Program Files\\Plugin Dev\\StudioTimer\\cmake"

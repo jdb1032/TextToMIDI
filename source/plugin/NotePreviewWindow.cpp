@@ -77,9 +77,10 @@ juce::String NotePreviewWindow::buildTableText(
         << std::setw(6)  << "Vel"
         << std::setw(5)  << "Syl"
         << std::setw(7)  << "Punct"
+        << std::setw(6)  << "Ph"
         << std::setw(8)  << "Motif"
         << "Flags\n";
-    out << std::string(74, '-') << "\n";
+    out << std::string(80, '-') << "\n";
 
     // ── Rows ──────────────────────────────────────────────────────────────────
     for (const auto& d : info)
@@ -87,8 +88,14 @@ juce::String NotePreviewWindow::buildTableText(
         const auto& tok  = d.token;
         const auto& note = d.note;
 
-        // Word (truncated to 13 chars so columns stay aligned)
+        // Word: append syllable index when CMU data is present (multi-syllable expansion)
         std::string word = tok.text;
+        if (static_cast<int>(word.size()) > 11) word = word.substr(0, 10) + "~";
+        if (note.stressLevel >= 0)
+        {
+            // Show "word/N" for syllable notes
+            word += "/" + std::to_string(note.sylIndex + 1);
+        }
         if (static_cast<int>(word.size()) > 13) word = word.substr(0, 12) + "~";
 
         // Flags column
@@ -96,6 +103,7 @@ juce::String NotePreviewWindow::buildTableText(
         if (tok.repeated)    flags += "repeat ";
         if (tok.capitalized) flags += "CAPS ";
         if (note.staccato)   flags += "staccato ";
+        if (note.accent)     flags += "accent ";
         if (tok.length <= 2) flags += "filler";
         if (flags.empty())   flags = "-";
 
@@ -104,7 +112,14 @@ juce::String NotePreviewWindow::buildTableText(
                             ? std::string(1, tok.punctuationAfter)
                             : "-";
 
-        // Motif column: blank for first occurrence, "var-N" for repeats
+        // Phoneme column: vowel phoneme + stress digit, or heuristic syl count
+        std::string ph;
+        if (note.stressLevel >= 0)
+            ph = note.vowelPhoneme + std::to_string(note.stressLevel);
+        else
+            ph = std::to_string(tok.syllables) + "syl";
+
+        // Motif column
         std::string motif = note.motifLabel.empty() ? "-" : note.motifLabel;
 
         out << std::left
@@ -116,6 +131,7 @@ juce::String NotePreviewWindow::buildTableText(
             << std::setw(6)  << note.velocity
             << std::setw(5)  << tok.syllables
             << std::setw(7)  << punct
+            << std::setw(6)  << ph
             << std::setw(8)  << motif
             << flags
             << "\n";

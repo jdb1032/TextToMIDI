@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "CmuDict.h"
 #include "TextPipeline.h"
 #include "Tokenizer.h"
 #include <atomic>
@@ -73,6 +74,9 @@ private:
     };
 
     void buildEvents(const std::vector<MusicNote>& notes);
+
+    // CMU Pronouncing Dictionary — loaded once at startup, query-only thereafter
+    CmuDict                  m_cmuDict;
 
     // Pipeline config — message thread only, read by regenerate()
     PitchEngine::Config      m_pitchConfig;

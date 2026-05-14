@@ -5,33 +5,55 @@
 static constexpr int kMidiChannel  = 1;
 static constexpr int kTicksPerBeat = 480;
 
+// Locate cmudict.dict relative to the plugin/app binary.
+// Checked in order: next to the binary, then in ../Resources/ (VST3 bundle layout).
+static juce::File findCmuDictFile()
+{
+    auto appFile = juce::File::getSpecialLocation(juce::File::currentApplicationFile);
+
+    auto candidate = appFile.getSiblingFile("cmudict.dict");
+    if (candidate.existsAsFile()) return candidate;
+
+    // VST3 bundle: binary is in Contents/x86_64-win/, resources live in Contents/Resources/
+    candidate = appFile.getParentDirectory()
+                       .getParentDirectory()
+                       .getChildFile("Resources/cmudict.dict");
+    if (candidate.existsAsFile()) return candidate;
+
+    return {};
+}
+
 PluginProcessor::PluginProcessor()
     : AudioProcessor(BusesProperties()
         .withOutput("Output", juce::AudioChannelSet::stereo(), true))
 {
+    auto dictFile = findCmuDictFile();
+    if (dictFile.existsAsFile())
+        m_cmuDict.load(dictFile.getFullPathName().toStdString());
 }
 
 PluginProcessor::~PluginProcessor() = default;
 
 void PluginProcessor::regenerate(const std::string& text)
 {
-    // Run the full pipeline on the message thread using current pitch config
-    Tokenizer tokenizer;
-    auto tokens = tokenizer.tokenize(text);
-
-    TextPipeline pipeline(m_pitchConfig);
-    auto notes = pipeline.process(text);
+    // TextPipeline orchestrates all engines and expands multi-syllable words
+    TextPipeline   pipeline(m_pitchConfig, m_cmuDict);
+    PipelineOutput result = pipeline.process(text);
 
     m_currentText = juce::String(text);
-    m_noteCount.store(static_cast<int>(notes.size()));
+    m_noteCount.store(static_cast<int>(result.notes.size()));
 
-    // Build combined debug info (message thread only — no lock needed)
+    // Build debug info using the back-mapping (notes.size() >= tokens.size() with syllables)
     m_debugInfo.clear();
-    m_debugInfo.reserve(notes.size());
-    for (std::size_t i = 0; i < notes.size() && i < tokens.size(); ++i)
-        m_debugInfo.push_back({ tokens[i], notes[i] });
+    m_debugInfo.reserve(result.notes.size());
+    for (std::size_t i = 0; i < result.notes.size(); ++i)
+    {
+        std::size_t ti = (i < result.sourceTokenIndex.size()) ? result.sourceTokenIndex[i] : 0;
+        if (ti < result.tokens.size())
+            m_debugInfo.push_back({ result.tokens[ti], result.notes[i] });
+    }
 
-    buildEvents(notes);
+    buildEvents(result.notes);
 }
 
 void PluginProcessor::buildEvents(const std::vector<MusicNote>& notes)

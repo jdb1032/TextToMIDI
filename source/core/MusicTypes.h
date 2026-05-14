@@ -18,10 +18,15 @@ struct WordToken
 
 struct MusicNote
 {
-    double      startBeat;      // position in beats from the start of the sequence
-    double      durationBeats;  // note-on duration in beats (before any staccato shortening)
-    int         midiPitch;      // 0–127
-    int         velocity;       // 0–127
-    bool        staccato;       // if true, actual sounding duration is shortened at render time
-    std::string motifLabel;     // "" = first occurrence; "var-1"/"var-2"/"var-3+" for repeats
+    double      startBeat      = 0.0;   // position in beats from the start of the sequence
+    double      durationBeats  = 0.0;   // note-on duration in beats (before staccato shortening)
+    int         midiPitch      = 60;    // 0–127
+    int         velocity       = 72;    // 0–127
+    bool        staccato       = false; // shorten note at render time (punctuation or plosive ending)
+    bool        accent         = false; // fricative/affricate onset — velocity already boosted
+    std::string motifLabel;             // "" = first occurrence; "var-1"/"var-2"/"var-3+" for repeats
+    // CMU syllable data — populated when CMU dict is loaded, empty/default otherwise
+    std::string vowelPhoneme;           // vowel nucleus without stress digit, e.g. "OW", "AH"
+    int         stressLevel    = -1;    // -1 = no CMU data; 0=unstressed, 1=primary, 2=secondary
+    int         sylIndex       = 0;     // 0-based index of this syllable within its source word
 };

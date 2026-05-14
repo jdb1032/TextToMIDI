@@ -63,7 +63,8 @@ source/
     PhraseEngine.h/.cpp — tokens → phrase arc values (sentence build/peak/resolve)
     PitchEngine.h/.cpp  — tokens + arcs → MIDI pitches (variable scale, contour)
     DynamicsEngine.h/.cpp — tokens → velocity values
-    TextPipeline.h/.cpp — orchestrates all engines → std::vector<MusicNote>
+    CmuDict.h/.cpp     — CMU Pronouncing Dictionary loader; syllable + phoneme queries
+    TextPipeline.h/.cpp — orchestrates engines + CMU syllable expansion → PipelineOutput
   plugin/            — JUCE-dependent code
     PluginProcessor.h/.cpp — AudioProcessor, regenerate(), exportToMidiFile(), processBlock
     PluginEditor.h/.cpp    — TextEditor + Generate + Preview + scale selector + tempo controls
@@ -85,7 +86,8 @@ User input (text string)
     ├─ RhythmEngine    → beat positions + durations
     ├─ PitchEngine     → MIDI pitches (variable scale, contour, phrase arc, motif cache)
     └─ DynamicsEngine  → velocities
-    ↓  std::vector<MusicNote>  (intermediate — no JUCE types)
+    ↓  PipelineOutput { notes, tokens, sourceTokenIndex }
+    │  (note count ≥ token count after CMU syllable expansion)
     ↓  PluginProcessor::buildEvents()
     ↓  std::vector<TimedEvent> { beatTime, juce::MidiMessage }  (sorted)
     ↓  processBlock() — reads DAW ppqPosition, outputs events in current buffer window
@@ -108,10 +110,14 @@ struct WordToken {
 };
 
 struct MusicNote {
-    double startBeat, durationBeats;
-    int midiPitch, velocity;
-    bool staccato;
-    std::string motifLabel;  // "" = first occurrence; "var-1"/"var-2"/"var-3+" for repeats
+    double startBeat = 0.0, durationBeats = 0.0;
+    int midiPitch = 60, velocity = 72;
+    bool staccato = false;
+    bool accent = false;           // fricative/affricate onset — velocity already boosted
+    std::string motifLabel;        // "" = first occurrence; "var-1"/"var-2"/"var-3+" for repeats
+    std::string vowelPhoneme;      // CMU vowel nucleus e.g. "OW", "AH"; "" if no CMU data
+    int stressLevel = -1;          // -1=no data, 0=unstressed, 1=primary, 2=secondary
+    int sylIndex = 0;              // 0-based syllable index within source word
 };
 ```
 
@@ -159,21 +165,42 @@ Comma also shortens note duration by ×0.75
 - `getMotifAndCount(word)` returns `{Motif, repeatIndex}` where 0=first occurrence; increments count each call
 - Instantiated fresh inside `PitchEngine::process()` — tracks repeats per generation only
 
+### CmuDict (Phase 3.5)
+- Loads `cmudict.dict` (135k entries) from disk once; query-only after that
+- Word keys are lowercase; lookup normalizes input word
+- Alternate pronunciations `word(2)` skipped — only first pronunciation stored
+- `getSyllables(word)` → `vector<CmuSyllable>` where each has `{vowelPhoneme, stress}` (0/1/2)
+- `getPhonemes(word)` → raw phoneme list for articulation analysis
+- Static classifiers: `isPlosive()` (B D G K P T), `isFricative()` (F V S Z SH ZH TH DH HH), `isAffricate()` (CH JH)
+- Dict file copied by CMake to: `Standalone/cmudict.dict` and `VST3.vst3/Contents/Resources/cmudict.dict`
+- PluginProcessor::findCmuDictFile() searches: sibling of binary, then `../Resources/` (VST3 bundle)
+
+### TextPipeline syllable expansion (Phase 3.5)
+- `PipelineOutput { notes, tokens, sourceTokenIndex }` — returned by `process()`
+- `sourceTokenIndex[i]` = which WordToken produced notes[i] (needed because notes.size() ≥ tokens.size())
+- Per word: look up CMU syllables. If found with 2+ syllables → expand; else single note (fallback)
+- **Duration weights:** primary stress=1.5×, secondary=1.2×, unstressed=0.7× (normalised to word's total duration)
+- **Pitch per syllable:** primary stress = anchor (word's motif pitch); secondary = anchor−1 semitone; unstressed = anchor−2 semitones (neighbor tone, speech-like motion)
+- **Velocity per syllable:** primary +15, secondary +5, unstressed −12; fricative/affricate onset → first syllable +10, `accent=true`
+- **Staccato from plosive ending:** last phoneme plosive → last syllable of word gets `staccato=true`
+- Minimum syllable duration: 0.125 beats (32nd note)
+
 ### DynamicsEngine (velocity)
 - Base: 72
 - Capitalized word: +15
 - Short word (≤2 chars): −20
 - Exclamation after: +25
 - Sentence-final (`.` after): −10
-- Clamped to 20–120
+- Clamped to 20–120 (CMU syllable expansion applies additional stress-based adjustments on top)
 
 ### PluginProcessor
 - **Plugin type:** VSTi / Instrument (`IS_SYNTH TRUE`) — stereo audio output (silent), instrument tracks
+- `m_cmuDict` (CmuDict) — loaded once in constructor from file; passed by const-ref to TextPipeline
 - `m_pitchConfig` (PitchEngine::Config) — message thread only; set via `setPitchConfig()`
 - `m_followDawTempo` (atomic<bool>, default true) — follow DAW BPM or use manual
 - `m_manualBpm` (atomic<float>, default 120.0) — manual BPM when not following DAW
 - Thread safety: `mutable juce::SpinLock` on `m_events`
-- Staccato: `,` `;` `!` → note shortened to 50% in `buildEvents()`
+- Staccato: `,` `;` `!` → note shortened to 50% in `buildEvents()` (plosive staccato applied at TextPipeline level)
 - State persistence: XML via `copyXmlToBinary` / `getXmlFromBinary`
   - Fields: `text`, `followDaw`, `bpm`, `rootMidi`, `scale` (comma-separated intervals)
   - Legacy fallback: reads old plain-string state format
@@ -203,9 +230,11 @@ Comma also shortens note duration by ×0.75
 
 ### NotePreviewWindow
 - Floating `juce::DocumentWindow`, resizable, stays open until closed
-- Shows one row per note: Word | MIDI | Note name | Beat | Dur | Vel | Syl | Punct | Motif | Flags
+- Shows one row per note: Word | MIDI | Note name | Beat | Dur | Vel | Syl | Punct | Ph | Motif | Flags
+- Word column: shows "word/N" (e.g. "ocean/1", "ocean/2") when CMU syllable data present
+- Ph column: CMU vowel phoneme + stress digit (e.g. "OW1", "AH0"); or "Nsyl" heuristic if no CMU data
 - Motif column: `-` for first occurrence; `var-1` / `var-2` / `var-3+` for repeated words
-- Flags column: `repeat`, `CAPS`, `staccato`, `filler`
+- Flags column: `repeat`, `CAPS`, `staccato`, `accent`, `filler`
 - Auto-refreshes when Generate is clicked while window is open
 
 ---
@@ -217,7 +246,13 @@ Comma also shortens note duration by ×0.75
 | 1 | Tokenizer → RhythmEngine → PitchEngine → DynamicsEngine → MIDI output, Generate button | ✅ Done |
 | 2 | PhraseEngine, scale selector UI, tempo parameter (follow DAW / manual), articulation, custom scale editor | ✅ Done |
 | 3 | Hash-based MotifRegistry, improved syllable heuristic, Motif column in preview | ✅ Done |
+| 3.5 | CMU Pronouncing Dictionary: per-syllable note expansion, stress-aware dynamics, phoneme articulation | ✅ Done |
 | 4 | StyleEngine (Cinematic/Ambient/EDM/Jazz), presets save/load | ⬜ Planned |
+
+## Future Feature Notes (Post Phase 4)
+
+- **Fricative/affricate mapping extensions**: Currently fricative-starting words get `accent=true` + velocity boost. Future: map specific phoneme *categories* (e.g. sibilants S/Z/SH/ZH = "sibilance", stops B/D/G/K/P/T = "percussive attack") to distinct MIDI articulation or CC messages for expressive performance.
+- **Rhythmic/beat output mode**: Map text to General MIDI drum notes rather than melodic pitches. Default GM drum mapping: C2=kick (36), D2=snare (38), F#2=closed hi-hat (42), A2=open hi-hat (46), etc. Syllable stress → kick/snare; unstressed → hi-hat. Enable via a mode toggle in the UI alongside the existing melodic mode.
 
 ---
 

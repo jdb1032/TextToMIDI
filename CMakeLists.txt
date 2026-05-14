@@ -110,3 +110,33 @@ include(PamplejuceIPP)
 
 # include(Benchmarks)  # add when benchmarks are needed
 include(GitHubENV)
+
+# ── CMU Pronouncing Dictionary — copy to all build outputs ────────────────────
+set(CMUDICT_SRC "${CMAKE_CURRENT_SOURCE_DIR}/cmudict/cmudict.dict")
+
+# Standalone: copy next to the .exe so findCmuDictFile() finds it immediately
+add_custom_command(TARGET ${PROJECT_NAME}_Standalone POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMUDICT_SRC}"
+            "$<TARGET_FILE_DIR:${PROJECT_NAME}_Standalone>/cmudict.dict"
+    COMMENT "Copying cmudict.dict → Standalone output"
+    VERBATIM)
+
+# VST3 (build tree): copy into Contents/Resources/ inside the .vst3 bundle
+add_custom_command(TARGET ${PROJECT_NAME}_VST3 POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+            "$<TARGET_FILE_DIR:${PROJECT_NAME}_VST3>/../../Resources"
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMUDICT_SRC}"
+            "$<TARGET_FILE_DIR:${PROJECT_NAME}_VST3>/../../Resources/cmudict.dict"
+    COMMENT "Copying cmudict.dict → VST3 bundle (build tree)"
+    VERBATIM)
+
+# VST3 (installed): JUCE copies the .vst3 bundle to the system VST3 folder;
+# mirror the Resources copy to that same location
+set(VST3_INSTALL_RESOURCES
+    "C:/Program Files/Common Files/VST3/${PRODUCT_NAME}.vst3/Contents/Resources")
+add_custom_command(TARGET ${PROJECT_NAME}_VST3 POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${VST3_INSTALL_RESOURCES}"
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMUDICT_SRC}"
+            "${VST3_INSTALL_RESOURCES}/cmudict.dict"
+    COMMENT "Copying cmudict.dict → installed VST3 Resources"
+    VERBATIM)
